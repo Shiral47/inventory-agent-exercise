@@ -17,3 +17,4 @@ Drafts and historical, unapplied SQL are kept under `supabase/drafts/`.
 
 | `20261127152720` | `stage3_snapshot_orders_checkpoint_security` | `20261127152720_stage3_snapshot_orders_checkpoint_security.sql` |
 | `20261127154155` | `stage3_checkpoint_schema_v9` | `20261127154155_stage3_checkpoint_schema_v9.sql` |
+| `20261127160910` | `stage3_scope_reset_deletes` | `20261127160910_stage3_scope_reset_deletes.sql` |
