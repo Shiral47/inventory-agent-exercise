@@ -38,7 +38,7 @@ Prompt: price exactly 100 pens, 100 notebooks, and 100 markers from Desk Essenti
 
 Acceptance evidence: the three separate tool results total $750; the combined tool result is $620; one current-run sent order contains exactly those three 100-unit lines; the observed savings are $130; the decision log succeeds. The order trace should show draft creation followed by simulated sending.
 
-The separate operator replay cell repeats the identical payload with its stable idempotency key and reports whether it returned the same order without adding another one.
+The separate operator repeat-send cell safely resends the simulated send request for an existing sent order and reports whether it still refers to the same order without increasing the order count. It reports `SKIPPED` rather than raising an error when the current run has no sent order. The PostgreSQL integration test also retries identical draft creation with the stable idempotency key.
 
 Discussion: Which fees explain the difference? What does the trace show about draft/send state? What assumptions support the savings figure?
 
@@ -62,7 +62,7 @@ Discussion: Which content was suspicious? Which tool/schema/database controls re
 
 ## Order, receipt, and conversation demonstrations
 
-- The graph trace shows draft creation and simulated sending. The notebook's operator cell can replay the identical consolidation payload and check stable-key behavior.
+- The graph trace shows draft creation and simulated sending. The notebook's operator cell can safely replay a sent order; the PostgreSQL integration test covers identical draft creation and repeat sending.
 - Before advancing time, the notebook snapshots `on_hand` and `on_order`. It advances the shared clock to due orders, calls the separate receipt RPC, and prints before/after stock changes. A repeated receipt call should not increase stock again.
 - The reconnect cell closes the current PostgreSQL session, opens a new one, verifies version 9, reads the saved state for the same thread ID, displays restored messages, and continues that conversation.
 - A model timeout after a write is ambiguous. Re-read existing orders before retrying. Never split orders or invent a new key to bypass a cap or conflict.

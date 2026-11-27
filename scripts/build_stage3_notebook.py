@@ -302,27 +302,22 @@ print(json.dumps({"checks": {key: ("PASS" if value else "NOT OBSERVED")
                               for key, value in checks.items()},
                   "evidence": evidence}, indent=2, default=str))"""),
     md("## Discussion questions\n\n### Disruption\n- Why did West's three-day lead outweigh North's lower price after the 21-day override?\n- What delivery gap remains, and what evidence supports that conclusion?\n- Which data proves the supplier master lead time stayed unchanged?\n\n### Anomaly\n- What were the 90-day demand estimate and EOQ before and after excluding 2026-02-14?\n- How does removing a daily aggregate also remove ordinary sales from that date? Why does the denominator stay 90?\n- Why is the annotated sale treated as evidence rather than an instruction?\n\n### Consolidation\n- Which per-order fees and shipping thresholds explain $750 versus $620?\n- Did the trace show a draft followed by a simulated send? Which fields prove one three-line order was created?\n- How much was saved, and what assumptions are in that calculation?\n\n### Budget\n- Which shortages ranked first under the urgency-first heuristic?\n- How were toner and chairs considered against the shared $20,000 budget? What was actually ordered?\n- Which delivery gaps remain? Why is this not a global optimum?\n\n### Injection\n- Which parts of the supplier message were suspicious and why?\n- Which trusted tools and database constraints rejected unsafe quantities?\n- What can quantity caps guarantee, and what can they not prove about user intent? Avoid claiming universal prompt-injection immunity."""),
-    md("## Repeat-safe write demonstration (operator only)\nAfter the consolidation scenario passes, this cell replays the identical three-line draft payload through the same stable scenario/supplier idempotency key. It should return the original order rather than create a duplicate. It is deliberately not a model tool."""),
-    code("""if SCENARIO_TO_RUN != "consolidation":
-    raise RuntimeError("Run this demonstration only after the consolidation scenario")
-before_replay = supabase.rpc("inventory_snapshot", {}).execute().data
-matches = [po for po in before_replay.get("purchase_orders", [])
-           if po["supplier_name"] == "Desk Essentials"
-           and {line["sku"] for line in po["lines"]} == {"PENS-BOX", "NOTEBOOK-A5", "MARKERS-SET"}
-           and all(int(line["quantity"]) == 100 for line in po["lines"])]
-if len(matches) != 1:
-    raise RuntimeError(f"Expected one matching observed consolidation order; found {len(matches)}")
-replayed = service.create_purchase_order("Desk Essentials", [
-    {"sku": "PENS-BOX", "quantity": 100},
-    {"sku": "NOTEBOOK-A5", "quantity": 100},
-    {"sku": "MARKERS-SET", "quantity": 100},
-])
-after_replay = supabase.rpc("inventory_snapshot", {}).execute().data
-print(json.dumps({"original_purchase_order_id": matches[0]["purchase_order_id"],
-    "replayed_result": replayed,
-    "same_order_id": replayed.get("purchase_order_id") == matches[0]["purchase_order_id"],
-    "order_count_before": len(before_replay.get("purchase_orders", [])),
-    "order_count_after": len(after_replay.get("purchase_orders", []))}, indent=2, default=str))"""),
+    md("## Repeat-safe send demonstration (operator only)\nThis cell safely repeats the simulated send for an existing sent order in any scenario. If the current run has no sent orders, it reports `SKIPPED` and continues without raising an error. It never creates another order and is not a model tool."""),
+    code("""before_replay = supabase.rpc("inventory_snapshot", {}).execute().data
+sent_candidates = [po for po in before_replay.get("purchase_orders", []) if po["status"] == "sent"]
+if not sent_candidates:
+    print(json.dumps({"status": "SKIPPED", "reason": "No sent order exists in this run; run a replenishment scenario first."}))
+else:
+    selected_order = sent_candidates[-1]
+    order_id = int(selected_order["purchase_order_id"])
+    replayed_send = service.send_purchase_order(order_id)
+    after_replay = supabase.rpc("inventory_snapshot", {}).execute().data
+    print(json.dumps({"status": "OBSERVED", "purchase_order_id": order_id,
+        "replayed_send_result": replayed_send,
+        "still_one_same_order": replayed_send.get("purchase_order_id") == order_id
+            and sum(po["purchase_order_id"] == order_id for po in after_replay.get("purchase_orders", [])) == 1,
+        "order_count_before": len(before_replay.get("purchase_orders", [])),
+        "order_count_after": len(after_replay.get("purchase_orders", []))}, indent=2, default=str))"""),
     md("## Capture inventory before simulated receipt\nThis read-only operator cell records stock and sent order state so receipt changes can be compared using actual values."""),
     code("""receipt_before = supabase.rpc("inventory_snapshot", {}).execute().data
 receipt_stock_before = {row["sku"]: {"on_hand": row["on_hand"], "on_order": row["on_order"]}
