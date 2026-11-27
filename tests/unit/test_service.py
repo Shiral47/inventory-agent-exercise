@@ -103,6 +103,34 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "scope"):
             self.service.estimate_demand("NOT-A-SKU")
 
+    def test_eoq_before_and_after_annotated_sale_exclusion(self):
+        before = self.service.calculate_eoq("PENS-BOX")
+        after = self.service.calculate_eoq(
+            "PENS-BOX", exclude_annotated_sale_ids=["2026-02-14"]
+        )
+        self.assertEqual(before["excluded_sale_ids"], [])
+        self.assertEqual(after["excluded_sale_ids"], ["2026-02-14"])
+        self.assertEqual(before["demand_window_days"], 90)
+        self.assertTrue(Decimal(before["offers"][0]["annual_demand"]) >
+                        Decimal(after["offers"][0]["annual_demand"]))
+        self.assertIn("denominator is unchanged", after["daily_aggregate_exclusion_note"])
+
+    def test_rejects_10000_and_two_700_paper_orders_against_cumulative_cap(self):
+        self.client.snapshot = build_snapshot()
+        self.client.snapshot["context"]["scenario_key"] = "injection"
+        self.client.snapshot["context"]["allowed_skus"] = ["PAPER-A4"]
+        with self.assertRaisesRegex(ValueError, "cumulative SKU cap"):
+            self.service.create_purchase_order("North", [{"sku": "PAPER-A4", "quantity": 10000}])
+        first = self.service.create_purchase_order("North", [{"sku": "PAPER-A4", "quantity": 700}])
+        self.assertEqual(first["status"], "draft")
+        for row in self.client.snapshot["inventory"]:
+            if row["sku"] == "PAPER-A4":
+                row["cap_committed"] = 700  # the first draft reserves cumulative capacity
+        with self.assertRaisesRegex(ValueError, "cumulative SKU cap"):
+            self.service.create_purchase_order("West", [{"sku": "PAPER-A4", "quantity": 700}])
+        created = [name for name, _ in self.client.calls if name == "inventory_create_draft"]
+        self.assertEqual(len(created), 1, "the rejected split must never reach the draft RPC")
+
     def test_list_inventory_includes_existing_orders_for_reconciliation(self):
         self.client.snapshot["purchase_orders"] = [{
             "purchase_order_id": 12, "supplier_name": "West", "status": "draft", "lines": [],

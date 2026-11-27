@@ -175,10 +175,13 @@ class InventoryService:
             "note": "Missing/zero days remain in the 90-day denominator; an excluded daily aggregate also removes that date's ordinary sales.",
         }
 
-    def calculate_eoq(self, sku: str, supplier_name: str | None = None) -> dict[str, Any]:
-        """Evaluate EOQ and feasible discount/shipping/minimum candidates per offer."""
+    def calculate_eoq(
+        self, sku: str, supplier_name: str | None = None,
+        exclude_annotated_sale_ids: Sequence[str] = (),
+    ) -> dict[str, Any]:
+        """Evaluate EOQ by offer, optionally excluding validated annotated daily rows."""
         snapshot = self._snapshot()
-        estimate = self._demand(snapshot, sku)
+        estimate = self._demand(snapshot, sku, exclude_annotated_sale_ids)
         offers = self._options_by_sku(snapshot).get(sku, [])
         if supplier_name is not None:
             offers = [o for o in offers if str(o["supplier_name"]).casefold() == supplier_name.casefold()]
@@ -216,7 +219,16 @@ class InventoryService:
                 ],
                 "cap_remaining": cap_remaining,
             })
-        return {"sku": sku, "offers": result}
+        return {
+            "sku": sku,
+            "excluded_sale_ids": list(estimate.excluded_sale_ids),
+            "demand_window_days": estimate.days,
+            "daily_aggregate_exclusion_note": (
+                "Excluding an annotated daily aggregate removes its ordinary sales too; "
+                "the 90-calendar-day denominator is unchanged."
+            ),
+            "offers": result,
+        }
 
     def reorder_point(self, sku: str, supplier_name: str | None = None) -> dict[str, Any]:
         """Return reorder points by supplier using effective scenario lead times."""
@@ -540,6 +552,7 @@ class InventoryService:
         remaining = money(max(ZERO, remaining_budget - total))
         return {
             "scenario_key": context["scenario_key"],
+            "considered_skus": list(skus),
             "as_of": str(context["sim_now"]),"deadline": str(context["deadline"]),
             "existing_orders": [dict(row) for row in snapshot.get("purchase_orders", [])],
             "budget_remaining_before_plan": money_text(remaining_budget),

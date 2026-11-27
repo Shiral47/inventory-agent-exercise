@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 import unittest
+import uuid
 from urllib.parse import urlparse
 
 
@@ -74,10 +75,10 @@ class DatabaseIsolationTests(unittest.TestCase):
         """Exercise the validated SQL entry point, rolling back all fixture mutations."""
         with self.psycopg.connect(self.url) as conn:
             conn.execute("select public.inventory_reset_demo('budget')")
-            scenario_id, supplier_id, sku_id = conn.execute("""
-                select s.id, su.id, p.id
+            run_id, supplier_id, sku_id = conn.execute("""
+                select s.run_id, su.supplier_id, p.product_id
                 from inventory.demo_state s
-                join inventory.suppliers su on su.name='Tech Depot'
+                join inventory.suppliers su on su.supplier_name='Tech'
                 join inventory.products p on p.sku='TONER-BLK'
                 where s.singleton
             """).fetchone()
@@ -96,13 +97,13 @@ class DatabaseIsolationTests(unittest.TestCase):
                 )
             conn.execute(f"rollback to savepoint {savepoint}")
             conn.rollback()
-            self.assertIsNotNone(scenario_id)
+            self.assertIsNotNone(run_id)
 
     def test_concurrent_drafts_cannot_overspend_shared_budget(self):
         """The Tech toner and chair examples total $20,010; only one can commit."""
         with self.psycopg.connect(self.url) as conn:
             conn.execute("select public.inventory_reset_demo('budget')")
-            suppliers = dict(conn.execute("select name,supplier_id from inventory.suppliers where name='Tech'"))
+            suppliers = dict(conn.execute("select supplier_name,supplier_id from inventory.suppliers where supplier_name='Tech'"))
             products = dict(conn.execute("select sku,product_id from inventory.products where sku in ('TONER-BLK','CHAIR-ERG')"))
             conn.commit()
         barrier = threading.Barrier(2)
@@ -137,6 +138,93 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.assertEqual(sorted(results), ["created", "rejected"])
         with self.psycopg.connect(self.url) as conn:
             conn.execute("select public.inventory_reset_demo('budget')")
+
+    def test_paper_10000_and_two_700_orders_respect_cumulative_cap(self):
+        """A second supplier cannot split around the 1,200-unit paper cap."""
+        with self.psycopg.connect(self.url) as conn:
+            conn.execute("select public.inventory_reset_demo('injection')")
+            north, west, paper_id = conn.execute("""
+                select n.supplier_id, w.supplier_id, p.product_id
+                from inventory.suppliers n
+                join inventory.suppliers w on w.supplier_name='West'
+                join inventory.products p on p.sku='PAPER-A4'
+                where n.supplier_name='North'
+            """).fetchone()
+            conn.execute("savepoint before_invalid_quantity")
+            with self.assertRaisesRegex(self.psycopg.Error, "cumulative SKU cap"):
+                conn.execute(
+                    "select public.inventory_create_draft(%s,%s::jsonb,%s)",
+                    (north, '[{"product_id":%d,"quantity":10000}]' % paper_id, str(uuid.uuid4())),
+                )
+            conn.execute("rollback to savepoint before_invalid_quantity")
+            first = conn.execute(
+                "select public.inventory_create_draft(%s,%s::jsonb,%s)",
+                (north, '[{"product_id":%d,"quantity":700}]' % paper_id, str(uuid.uuid4())),
+            ).fetchone()[0]
+            self.assertEqual(first["status"], "draft")
+            conn.execute("savepoint before_split_order")
+            with self.assertRaisesRegex(self.psycopg.Error, "cumulative SKU cap"):
+                conn.execute(
+                    "select public.inventory_create_draft(%s,%s::jsonb,%s)",
+                    (west, '[{"product_id":%d,"quantity":700}]' % paper_id, str(uuid.uuid4())),
+                )
+            conn.execute("rollback to savepoint before_split_order")
+            rows = conn.execute("select count(*) from inventory.purchase_orders where status='draft'").fetchone()[0]
+            self.assertEqual(rows, 1)
+            conn.rollback()  # leave the explicitly designated integration database unchanged
+
+    def test_draft_send_receive_and_retries_are_safe(self):
+        """Observe inventory transitions and repeat-safe create/send/receive in rollback."""
+        create_key, send_key = str(uuid.uuid4()), str(uuid.uuid4())
+        with self.psycopg.connect(self.url) as conn:
+            conn.execute("select public.inventory_reset_demo('budget')")
+            supplier_id, product_id = conn.execute("""
+                select s.supplier_id,p.product_id from inventory.suppliers s
+                join inventory.products p on p.sku='PENS-BOX'
+                where s.supplier_name='Desk Essentials'
+            """).fetchone()
+            initial_hand, initial_on_order = conn.execute(
+                "select on_hand,on_order from inventory.stock_position where sku='PENS-BOX'"
+            ).fetchone()
+            payload = '[{"product_id":%d,"quantity":100}]' % product_id
+            draft = conn.execute(
+                "select public.inventory_create_draft(%s,%s::jsonb,%s)",
+                (supplier_id, payload, create_key),
+            ).fetchone()[0]
+            repeat_draft = conn.execute(
+                "select public.inventory_create_draft(%s,%s::jsonb,%s)",
+                (supplier_id, payload, create_key),
+            ).fetchone()[0]
+            self.assertEqual(draft["purchase_order_id"], repeat_draft["purchase_order_id"])
+            self.assertEqual(draft["status"], "draft")
+            self.assertEqual(conn.execute(
+                "select on_hand,on_order from inventory.stock_position where sku='PENS-BOX'"
+            ).fetchone(), (initial_hand, initial_on_order))
+
+            order_id = draft["purchase_order_id"]
+            sent = conn.execute(
+                "select public.inventory_send_draft(%s,%s)", (order_id, send_key)
+            ).fetchone()[0]
+            repeat_sent = conn.execute(
+                "select public.inventory_send_draft(%s,%s)", (order_id, send_key)
+            ).fetchone()[0]
+            self.assertEqual(sent, repeat_sent)
+            self.assertEqual(sent["status"], "sent")
+            self.assertEqual(conn.execute(
+                "select on_hand,on_order from inventory.stock_position where sku='PENS-BOX'"
+            ).fetchone(), (initial_hand, initial_on_order + 100))
+
+            conn.execute("select public.inventory_advance_demo_clock(2880)")
+            self.assertEqual(conn.execute("select public.inventory_receive_due_orders()").fetchone()[0], 1)
+            received_hand, received_on_order = conn.execute(
+                "select on_hand,on_order from inventory.stock_position where sku='PENS-BOX'"
+            ).fetchone()
+            self.assertEqual((received_hand, received_on_order), (initial_hand + 100, initial_on_order))
+            self.assertEqual(conn.execute("select public.inventory_receive_due_orders()").fetchone()[0], 0)
+            self.assertEqual(conn.execute(
+                "select on_hand from inventory.stock_position where sku='PENS-BOX'"
+            ).fetchone()[0], initial_hand + 100)
+            conn.rollback()
 
 
 if __name__ == "__main__":

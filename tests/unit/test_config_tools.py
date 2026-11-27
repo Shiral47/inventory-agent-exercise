@@ -42,6 +42,10 @@ class ToolSchemaTests(unittest.TestCase):
         schema = next(t.args_schema for t in tools if t.name == "create_purchase_order")
         with self.assertRaises(Exception):
             schema.model_validate({"supplier_name": "Desk Essentials", "lines": [{"sku": "PEN", "quantity": 1.5}]})
+        eoq_schema = next(t.args_schema for t in tools if t.name == "calculate_eoq")
+        self.assertEqual(eoq_schema.model_validate({
+            "sku": "PENS-BOX", "exclude_annotated_sale_ids": ["2026-02-14"],
+        }).exclude_annotated_sale_ids, ["2026-02-14"])
 
 
 if __name__ == "__main__":
