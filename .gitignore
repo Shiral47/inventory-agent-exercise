@@ -1,6 +1,8 @@
 .env
 .env.*
 !.env.example
+.venv/
+.codex-pydeps/
 __pycache__/
 *.py[cod]
 .pytest_cache/

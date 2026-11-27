@@ -48,8 +48,12 @@ create index checkpoint_writes_thread_id_idx on inventory_checkpoints.checkpoint
 insert into inventory_checkpoints.checkpoint_migrations(v) values (8);
 
 alter table inventory_checkpoints.checkpoint_migrations enable row level security;
+alter table inventory_checkpoints.checkpoint_migrations force row level security;
 alter table inventory_checkpoints.checkpoints enable row level security;
+alter table inventory_checkpoints.checkpoints force row level security;
 alter table inventory_checkpoints.checkpoint_blobs enable row level security;
+alter table inventory_checkpoints.checkpoint_blobs force row level security;
 alter table inventory_checkpoints.checkpoint_writes enable row level security;
+alter table inventory_checkpoints.checkpoint_writes force row level security;
 revoke all on all tables in schema inventory_checkpoints from public, anon, authenticated;
 grant select,insert,update,delete on all tables in schema inventory_checkpoints to service_role;

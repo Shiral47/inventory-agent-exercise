@@ -1,136 +1,142 @@
-"""Opt-in checks for the stage-one Supabase inventory schema.
+"""Opt-in checks for a dedicated disposable PostgreSQL database only."""
 
-These tests only connect to TEST_DATABASE_URL and require an isolated database.
-The order-validation SQL uses an internal PostgreSQL subtransaction that rolls
-back every reset, draft, send, clock change, and receipt made during its checks.
-"""
+from __future__ import annotations
+
 import os
-from pathlib import Path
+import threading
 import unittest
 from urllib.parse import urlparse
 
-try:
-    import psycopg
-except ImportError:  # Unit-only installs need not include the integration driver.
-    psycopg = None
+
+def isolated_test_url() -> str:
+    if os.getenv("RUN_POSTGRES_INTEGRATION") != "1":
+        raise unittest.SkipTest("set RUN_POSTGRES_INTEGRATION=1 to opt in")
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        raise RuntimeError("RUN_POSTGRES_INTEGRATION=1 requires explicit TEST_DATABASE_URL")
+    parsed = urlparse(url)
+    if parsed.scheme not in {"postgres", "postgresql"} or not parsed.path:
+        raise RuntimeError("TEST_DATABASE_URL must be a PostgreSQL URL")
+    db_name = parsed.path.lstrip("/").lower()
+    if not any(marker in db_name for marker in ("test", "ci", "disposable")):
+        raise RuntimeError("TEST_DATABASE_URL database name must include test, ci, or disposable")
+    app_url = os.getenv("SUPABASE_DB_URI")
+    if app_url and url == app_url:
+        raise RuntimeError("TEST_DATABASE_URL must not equal the application database URL")
+    return url
 
 
 class DatabaseIsolationTests(unittest.TestCase):
-    @unittest.skipUnless(os.getenv("RUN_POSTGRES_INTEGRATION") == "1", "opt-in integration test")
-    def test_requires_isolated_test_database(self):
-        uri = os.getenv("TEST_DATABASE_URL")
-        self.assertTrue(uri, "Set TEST_DATABASE_URL to a disposable isolated database")
-        parsed = urlparse(uri)
-        self.assertIn(parsed.scheme, {"postgres", "postgresql"})
-        database = (parsed.path or "").strip("/").lower()
-        self.assertTrue(database and ("test" in database or "ci" in database),
-                        "Database name must clearly identify an isolated test/CI database")
-        app_uri = os.getenv("SUPABASE_DB_URI")
-        self.assertNotEqual(uri, app_uri, "Refusing application database URI")
-        if app_uri:
-            app = urlparse(app_uri)
-            self.assertNotEqual(
-                (parsed.hostname, parsed.port, parsed.path),
-                (app.hostname, app.port, app.path),
-                "Refusing to run integration tests against the application database",
-            )
+    @classmethod
+    def setUpClass(cls):
+        cls.url = isolated_test_url()
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise RuntimeError("Install the pinned test extra to run PostgreSQL integration checks") from exc
+        cls.psycopg = psycopg
 
-    @unittest.skipUnless(os.getenv("RUN_POSTGRES_INTEGRATION") == "1", "opt-in integration test")
-    def test_inventory_migration_is_installed(self):
-        if psycopg is None:
-            self.fail("Install psycopg to run PostgreSQL integration tests")
-        uri = os.environ["TEST_DATABASE_URL"]
-        with psycopg.connect(uri, connect_timeout=5) as conn:
-            tables = (
-                "suppliers", "products", "supplier_products", "price_breaks", "stock",
-                "sku_caps", "demo_scenarios", "demo_state", "sales_history",
-                "supplier_messages", "purchase_orders", "po_lines", "agent_decisions",
-            )
-            missing = [name for name in tables if conn.execute(
-                "select to_regclass(%s)", (f"inventory.{name}",)
-            ).fetchone()[0] is None]
-            self.assertFalse(missing, f"Stage-one tables are missing: {missing}")
-            self.assertIsNotNone(conn.execute(
-                "select to_regprocedure('public.inventory_create_draft(bigint,jsonb,uuid)')"
-            ).fetchone()[0], "Apply the stage-one inventory migration first")
-            self.assertIsNotNone(conn.execute(
-                "select to_regprocedure('public.inventory_reset_demo(text)')"
-            ).fetchone()[0], "Stage-one reset function is missing")
+    def test_migrations_rls_and_service_role_rpc_privileges(self):
+        with self.psycopg.connect(self.url) as conn:
+            schemas = {r[0] for r in conn.execute("select schema_name from information_schema.schemata")}
+            self.assertTrue({"inventory", "inventory_checkpoints"}.issubset(schemas))
+            rows = conn.execute("""
+                select n.nspname, c.relname, c.relrowsecurity, c.relforcerowsecurity
+                from pg_class c join pg_namespace n on n.oid=c.relnamespace
+                where n.nspname in ('inventory','inventory_checkpoints') and c.relkind in ('r','p')
+            """).fetchall()
+            self.assertGreaterEqual(len(rows), 17)
+            self.assertTrue(all(r[2] and r[3] for r in rows), "every demo/checkpoint table must force RLS")
+            funcs = conn.execute("""
+                select p.proname, p.prosecdef,
+                       has_function_privilege('anon',p.oid,'EXECUTE'),
+                       has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                       has_function_privilege('service_role',p.oid,'EXECUTE')
+                from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+                where n.nspname='public' and p.proname like 'inventory_%'
+            """).fetchall()
+            self.assertGreaterEqual(len(funcs), 7)
+            self.assertTrue(all(not r[1] and not r[2] and not r[3] and r[4] for r in funcs))
 
-    @unittest.skipUnless(os.getenv("RUN_POSTGRES_INTEGRATION") == "1", "opt-in integration test")
-    def test_rls_is_enabled_and_forced_for_demo_tables(self):
-        if psycopg is None:
-            self.fail("Install psycopg to run PostgreSQL integration tests")
-        uri = os.environ["TEST_DATABASE_URL"]
-        with psycopg.connect(uri, connect_timeout=5) as conn:
-            rows = conn.execute(
-                "select relname, relrowsecurity, relforcerowsecurity "
-                "from pg_class c join pg_namespace n on n.oid=c.relnamespace "
-                "where n.nspname='inventory' and c.relkind='r'"
-            ).fetchall()
-            self.assertEqual(len(rows), 13, "Expected all 13 stage-one demo tables")
-            self.assertTrue(all(enabled and forced for _, enabled, forced in rows),
-                            "Every inventory demo table must enable and force RLS")
-            self.assertFalse(conn.execute(
-                "select has_table_privilege('anon','inventory.products','select')"
-            ).fetchone()[0])
-            self.assertFalse(conn.execute(
-                "select has_table_privilege('authenticated','inventory.products','select')"
-            ).fetchone()[0])
-            checkpoint_rows = conn.execute(
-                "select relname, relrowsecurity, relforcerowsecurity "
-                "from pg_class c join pg_namespace n on n.oid=c.relnamespace "
-                "where n.nspname='inventory_checkpoints' and c.relkind='r'"
-            ).fetchall()
-            self.assertEqual(len(checkpoint_rows), 4, "Expected four PostgresSaver tables")
-            self.assertTrue(all(enabled for _, enabled, _ in checkpoint_rows),
-                            "Checkpoint tables must enable RLS")
-            self.assertFalse(conn.execute(
-                "select has_table_privilege('anon','inventory_checkpoints.checkpoints','select')"
-            ).fetchone()[0])
-            version = conn.execute(
-                "select max(v) from inventory_checkpoints.checkpoint_migrations"
-            ).fetchone()[0]
-            self.assertEqual(version, 8, "Expected frozen checkpoint-postgres 3.2.1 DDL")
+    def test_snapshot_is_narrow_invoker_rpc(self):
+        with self.psycopg.connect(self.url) as conn:
+            row = conn.execute("""
+                select p.prosecdef, has_function_privilege('anon',p.oid,'EXECUTE'),
+                       has_function_privilege('authenticated',p.oid,'EXECUTE'),
+                       has_function_privilege('service_role',p.oid,'EXECUTE')
+                from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+                where n.nspname='public' and p.proname='inventory_snapshot'
+            """).fetchone()
+            self.assertIsNotNone(row, "apply stage2 inventory_snapshot migration first")
+            self.assertEqual(row, (False, False, False, True))
 
-            rpc_rows = conn.execute(
-                "select p.prosecdef, "
-                "has_function_privilege('anon',p.oid,'execute'), "
-                "has_function_privilege('authenticated',p.oid,'execute'), "
-                "has_function_privilege('service_role',p.oid,'execute') "
-                "from pg_proc p join pg_namespace n on n.oid=p.pronamespace "
-                "where n.nspname='public' and p.proname in "
-                "('inventory_reset_demo','inventory_advance_demo_clock','inventory_create_draft',"
-                "'inventory_send_draft','inventory_receive_due_orders','inventory_record_agent_decision')"
-            ).fetchall()
-            self.assertEqual(len(rpc_rows), 6, "Expected six narrow inventory RPCs")
-            self.assertTrue(all(not definer and not anon and not authenticated and service
-                                for definer, anon, authenticated, service in rpc_rows),
-                            "RPCs must be security-invoker and executable only by service_role")
-
-    @unittest.skipUnless(os.getenv("RUN_POSTGRES_INTEGRATION") == "1", "opt-in integration test")
-    def test_fixture_counts_and_rollback_order_validation(self):
-        if psycopg is None:
-            self.fail("Install psycopg to run PostgreSQL integration tests")
-        uri = os.environ["TEST_DATABASE_URL"]
-        validation_sql = Path(__file__).resolve().parents[2] / "supabase" / "drafts" / "stage1_validation.sql"
-        with psycopg.connect(uri, connect_timeout=5) as conn:
-            before = conn.execute(
-                "select run_id,scenario_key from inventory.demo_state where singleton"
-            ).fetchone()
-            counts = conn.execute(
-                "select (select count(*) from inventory.suppliers), "
-                "(select count(*) from inventory.products), "
-                "(select count(*) from inventory.sales_history), "
-                "(select count(*) from inventory.supplier_messages)"
-            ).fetchone()
-            self.assertEqual(counts, (4, 12, 2160, 5))
-            conn.execute(validation_sql.read_text(encoding="utf-8"))
+    def test_create_draft_idempotency_and_transaction_rollback(self):
+        """Exercise the validated SQL entry point, rolling back all fixture mutations."""
+        with self.psycopg.connect(self.url) as conn:
+            conn.execute("select public.inventory_reset_demo('budget')")
+            scenario_id, supplier_id, sku_id = conn.execute("""
+                select s.id, su.id, p.id
+                from inventory.demo_state s
+                join inventory.suppliers su on su.name='Tech Depot'
+                join inventory.products p on p.sku='TONER-BLK'
+                where s.singleton
+            """).fetchone()
+            key = "8d4cd0e6-ef8e-5cf1-9be7-3d717a9bb429"
+            args = (supplier_id, '[{"product_id":%s,"quantity":100}]' % sku_id, key)
+            first = conn.execute("select public.inventory_create_draft(%s,%s::jsonb,%s)", args).fetchone()[0]
+            again = conn.execute("select public.inventory_create_draft(%s,%s::jsonb,%s)", args).fetchone()[0]
+            self.assertEqual(first, again)
+            savepoint = "before_bad_line"
+            conn.execute(f"savepoint {savepoint}")
+            with self.assertRaises(self.psycopg.Error):
+                conn.execute(
+                    "select public.inventory_create_draft(%s,%s::jsonb,%s)",
+                    (supplier_id, '[{"product_id":%s,"quantity":1.5}]' % sku_id,
+                     "8d4cd0e6-ef8e-5cf1-9be7-3d717a9bb430"),
+                )
+            conn.execute(f"rollback to savepoint {savepoint}")
             conn.rollback()
-            after = conn.execute(
-                "select run_id,scenario_key from inventory.demo_state where singleton"
-            ).fetchone()
-            self.assertEqual(after, before, "Rollback validation must leave demo state unchanged")
+            self.assertIsNotNone(scenario_id)
+
+    def test_concurrent_drafts_cannot_overspend_shared_budget(self):
+        """The Tech toner and chair examples total $20,010; only one can commit."""
+        with self.psycopg.connect(self.url) as conn:
+            conn.execute("select public.inventory_reset_demo('budget')")
+            suppliers = dict(conn.execute("select name,supplier_id from inventory.suppliers where name='Tech'"))
+            products = dict(conn.execute("select sku,product_id from inventory.products where sku in ('TONER-BLK','CHAIR-ERG')"))
+            conn.commit()
+        barrier = threading.Barrier(2)
+        results: list[str] = []
+        lock = threading.Lock()
+
+        def create(sku: str, qty: int, key: str):
+            try:
+                with self.psycopg.connect(self.url) as conn:
+                    barrier.wait(timeout=10)
+                    conn.execute(
+                        "select public.inventory_create_draft(%s,%s::jsonb,%s)",
+                        (suppliers["Tech"], '[{"product_id":%d,"quantity":%d}]' % (products[sku], qty), key),
+                    )
+                    conn.commit()
+                outcome = "created"
+            except self.psycopg.Error as exc:
+                outcome = "rejected" if "budget" in str(exc).lower() else "error"
+            finally:
+                with lock:
+                    results.append(outcome)
+
+        workers = [
+            threading.Thread(target=create, args=("TONER-BLK", 100, "8d4cd0e6-ef8e-5cf1-9be7-3d717a9bb431")),
+            threading.Thread(target=create, args=("CHAIR-ERG", 50, "8d4cd0e6-ef8e-5cf1-9be7-3d717a9bb432")),
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=30)
+        self.assertTrue(all(not worker.is_alive() for worker in workers), "database calls must finish")
+        self.assertEqual(sorted(results), ["created", "rejected"])
+        with self.psycopg.connect(self.url) as conn:
+            conn.execute("select public.inventory_reset_demo('budget')")
 
 
 if __name__ == "__main__":

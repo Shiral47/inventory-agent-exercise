@@ -1,31 +1,32 @@
-# Stage-one migration drafts
+# Stage-one SQL drafts and checks
 
-These SQL files are **not applied migrations**. The selected Supabase project still
-needs a read-only inventory of its existing tables and migration history before any
-schema change. Apply DDL and seed data only through Supabase `apply_migration` after
-reconciling conflicts; do not run these files through a SQL editor or `psql`.
+The live project was inspected before changes: its `public`, `inventory`, and
+`inventory_checkpoints` schemas had no exercise tables and no project migrations.
+The four applied migrations and the returned-version mapping are in
+`supabase/migrations/README.md`. Historical unapplied starter files are preserved in
+`legacy_unapplied/`; do not use them as migrations.
 
 ## Draft contents
 
-1. `stage1_inventory.sql` — the `inventory` and `inventory_checkpoints` schemas,
-   exercise tables, constraints, indexes, RLS, and grants.
-2. `stage1_langgraph_checkpoint_postgres_3_2_1.sql` — frozen PostgresSaver 3.2.1
-   tables and migration level 8. It must be reconciled with existing checkpoint
-   tables before applying.
+1. `stage1_inventory.sql` — draft for inventory schemas, exercise tables,
+   constraints, RLS, and grants. Applied SQL is stored in `../migrations/`.
+2. `stage1_langgraph_checkpoint_postgres_3_2_1.sql` — checkpoint tables frozen at
+   package migration level 8, with RLS forced and private-schema grants.
 3. `stage1_seed_and_rpc.sql` — deterministic fixtures and the narrow order/reset/
-   clock/decision RPCs. It calls `reset_demo('budget')` to initialize the fixture.
-4. `stage1_validation.sql` — opt-in integration checks. Its outer exception block
-   rolls back all scenario, order, clock, and stock changes.
-5. `stage1_sanity.sql` — read-only counts, RLS/privilege, index, checkpoint-version,
-   and example-cost queries.
+   clock/decision RPCs. It calls `inventory_reset_demo('budget')` to initialize.
+4. `stage1_foreign_key_indexes.sql` — advisor follow-up indexes, applied as the
+   fourth migration.
+5. `stage1_validation.sql` — rollback-only order, idempotency, clock, and receipt
+   checks. It was run on the selected project and its test mutations rolled back.
+6. `stage1_sanity.sql` — read-only fixture, RLS/privilege, index, checkpoint-version,
+   and example-cost queries. For MCP output, run each SELECT separately.
 
 ## Applying and recording
 
-After confirming the selected project and reviewing its table/migration inventory,
-apply each approved migration with the Supabase `apply_migration` tool. Save every
-submitted migration unchanged under `supabase/migrations/` and use the version
-returned by Supabase in its filename. Record the exact returned-version-to-filename
-mapping in the migration history. Do not invent a version or mark a draft as applied.
+If rebuilding this exercise in another project, inspect that project's schema first.
+Apply DDL and seeds only through the Supabase `apply_migration` tool, save each
+submitted SQL unchanged, then record the version returned by Supabase in its filename
+and migration history. Never invent a version or mark a draft as applied.
 
 PostgreSQL integration tests require an isolated `TEST_DATABASE_URL`,
 `RUN_POSTGRES_INTEGRATION=1`, and these migrations applied to that test database.
