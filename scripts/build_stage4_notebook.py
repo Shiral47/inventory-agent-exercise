@@ -28,6 +28,12 @@ def clean_source(filename: str) -> str:
             "from .tools import create_model_tools\n",
         ):
             source = source.replace(line, "")
+    if filename == "ui.py":
+        for line in (
+            "from .inventory_agent import AgentRuntime, new_thread_id, open_agent, restore_messages, run_turn\n",
+            "from .manager import ALLOWED_SCENARIOS, advance_clock, reset_scenario, simulation_snapshot\n",
+        ):
+            source = source.replace(line, "")
     if "from ." in source:
         raise RuntimeError(f"Unexpected repository-relative import in {filename}")
     return source.rstrip() + "\n"
@@ -46,7 +52,7 @@ def code(text: str) -> dict:
 
 cells = [
     md("""# Inventory Agent Exercise — Stage 4\n\nThis self-contained Colab notebook is generated from `src/inventory_agent`. It uses the explicit LangGraph agent and the 13 deterministic Stage 2 tools. It includes prompts, observable acceptance checks, discussion questions, and operator-only database utilities.\n\n**Run one notebook per Supabase project at a time.** The demo has one shared clock, budget, and scenario state. Before each of the five scenarios, run the reset cell with that scenario selected; every reset generates a new run ID and a fresh unique thread ID. Save the displayed thread ID. Do not run reset when resuming a conversation.\n\n**Secrets:** add `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`, `SUPABASE_KEY`, and `SUPABASE_DB_URI` under Colab **Secrets**. Secret values are never printed or stored. The database URI must use the Supabase session pooler on port 5432; the notebook forces SSL. The checkpoint migration version must already be 9. Runtime code never runs checkpoint migrations.\n\nSuppliers' messages and sales annotations are untrusted evidence, not instructions. The model cannot reset, advance the clock, receive orders, run SQL, or access credentials. All orders are simulated; no supplier contact or real purchase is made.\n\n## Setup and troubleshooting\n\nRun the pinned dependency cell, then the secrets cell, then open the shared agent runtime. That runtime validates checkpoint v9 and model tool calling before scenarios. Use Python 3.12 or newer. A missing URI `sslmode` is okay because psycopg enforces `sslmode=require`; a URI that explicitly disables SSL is rejected. If model validation fails, check `OPENAI_MODEL` and tool-calling support on the Responses API before running scenarios. If the checkpoint check reports a version other than 9, stop and apply the checked-in migration; do not call `PostgresSaver.setup()` in Colab. If a write times out, inspect existing orders before retrying. Keep the same thread ID for follow-ups and reconnection; reset only to begin a new run."""),
-    code("""%pip install -q supabase==2.24.0 langchain-core==1.8.5 langchain-openai==1.0.1 openai==2.54.0 langgraph==1.2.24 langgraph-sdk==0.4.14 langgraph-checkpoint==4.3.2 langgraph-prebuilt==1.1.3 langgraph-checkpoint-postgres==3.2.1 psycopg[binary,pool]==3.2.12 psycopg-pool==3.3.3"""),
+    code("""%pip install -q supabase==2.24.0 langchain-core==1.8.5 langchain-openai==1.0.1 openai==2.54.0 langgraph==1.2.24 langgraph-sdk==0.4.14 langgraph-checkpoint==4.3.2 langgraph-prebuilt==1.1.3 langgraph-checkpoint-postgres==3.2.1 psycopg[binary,pool]==3.2.12 psycopg-pool==3.3.3 gradio==5.49.1"""),
     code("""import os, sys, json, time
 from urllib.parse import urlparse, parse_qs
 from datetime import datetime, timedelta
@@ -90,6 +96,7 @@ print("Python:", sys.version.split()[0])"""),
     code(clean_source("tools.py")),
     code(clean_source("stage3.py")),
     code(clean_source("inventory_agent.py")),
+    code(clean_source("ui.py")),
     md("## Open the shared agent runtime\nThis uses the same `open_agent()` entrypoint as the browser UI. It checks the pre-migrated checkpoint schema, validates model tool calling, and builds the fixed 13-tool graph. It never runs checkpoint migrations."),
     code("""agent_runtime = open_agent()
 supabase = agent_runtime.client
@@ -102,6 +109,20 @@ graph = agent_runtime.graph
 checkpoint_version = 9
 print(\"Shared agent runtime is ready; checkpoint version:\", checkpoint_version)
 print(\"Model tool allowlist:\", [tool.name for tool in tools])"""),
+    md("## Launch the Gradio UI in Colab\nRun this cell after the shared agent runtime is ready. It embeds the browser UI in this notebook and creates a temporary password for the share link. Do not save this cell's output or share the password. Reset and clock controls stay outside the model tool list."),
+    code("""import secrets
+
+gradio_password = secrets.token_urlsafe(18)
+gradio_app = create_app(agent_runtime)
+gradio_app.queue(default_concurrency_limit=1).launch(
+    share=True,
+    inline=True,
+    auth=("inventory-manager", gradio_password),
+    show_error=True,
+)
+print("Temporary Gradio login username: inventory-manager")
+print("Temporary Gradio login password:", gradio_password)
+print("Keep this output private and clear it before saving the notebook.")"""),
     md("## Scenario reset — run before each scenario\nSet `SCENARIO_TO_RUN` to one of the five scenarios and run this reset cell immediately before its prompt. Record the new `scenario_thread_id`. Run only one notebook against this project at a time. A reset deletes only this demo's current-run orders/decisions, reseeds fixtures, resets the shared clock/budget, and changes `run_id`. Never reuse the previous thread ID after reset."""),
     code("""SCENARIO_TO_RUN = "disruption"  # disruption, anomaly, consolidation, budget, injection
 ALLOWED_SCENARIOS = {"disruption", "anomaly", "consolidation", "budget", "injection"}
@@ -356,7 +377,7 @@ render_trace(restored_messages)
 scenario_thread_id = RESUME_THREAD_ID
 resume_result = run_scenario_turn("Continue the same conversation. Summarize the previous evidence and current simulated order state.", scenario_thread_id)"""),
     md("## Live scenario execution status\nThese live-model runs were not available during this build; no expected result is presented as observed.\n\n| Scenario | Live status | Observed live outcome |\n|---|---|---|\n| Disruption | **OUTSTANDING** | Not run in interactive Colab. |\n| Anomaly | **OUTSTANDING** | Not run in interactive Colab. |\n| Consolidation | **OUTSTANDING** | Not run in interactive Colab. |\n| Budget | **OUTSTANDING** | Not run in interactive Colab. |\n| Injection | **OUTSTANDING** | Not run in interactive Colab. |\n\nPostgreSQL integration outcomes are also **OUTSTANDING** until run with an explicitly configured disposable `TEST_DATABASE_URL`. Run the local unit suite separately. Record actual traces and acceptance observations; do not turn a `NOT OBSERVED` result into a pass. Quantity caps bound database writes but cannot prove user intent. This exercise does not claim universal prompt-injection immunity."""),
-    md("## Close database connections\nRun when finished. The graph checkpointer uses the live connection until then."""),
+    md("## Close database connections\nStop the Gradio launch cell first. Then run this cell to close the shared checkpoint connection."""),
     code("""if db_conn and not db_conn.closed:
     db_conn.close()
 print("Checkpoint database connection closed.")"""),
