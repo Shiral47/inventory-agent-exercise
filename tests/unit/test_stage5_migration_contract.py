@@ -4,7 +4,7 @@ import unittest
 
 
 ROOT = Path(__file__).parents[2]
-MIGRATION = ROOT / "supabase/migrations/20261204120000_stage5_sales_messages_cancellation.sql"
+MIGRATION = ROOT / "supabase/migrations/20261204153654_stage5_sales_messages_cancellation.sql"
 
 
 class Stage5MigrationContractTests(unittest.TestCase):

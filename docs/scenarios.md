@@ -56,9 +56,9 @@ delay arrived, effective lead-time evidence was used, the eligible order was
 cancelled, and the agent graph replanned with West.
 
 **Failures and limits:** the live Colab runtime remained at `Connecting`, and this
-workspace has no model/API environment credentials. The Stage 5 migration remains
-pending on Supabase. Therefore a live-provider/production-database run has not been
-observed; this local scripted run is explicitly not presented as one.
+workspace has no model/API environment credentials. Stage 5's migration has since
+been applied and verified in Supabase, but a live-provider agent run still has not
+been observed; this local scripted run is explicitly not presented as one.
 
 The first local harness attempt also failed: its clock double converted 1,440
 minutes to 1 minute, leaving the date unchanged and generating no message. The
