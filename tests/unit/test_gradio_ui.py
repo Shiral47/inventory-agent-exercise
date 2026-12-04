@@ -44,6 +44,10 @@ class GradioUiHelpersTests(unittest.TestCase):
         self.assertIn("inline=False", launch_cell)
         self.assertIn("debug=True", launch_cell)
         self.assertIn("prevent_thread_lock=False", launch_cell)
+        self.assertLess(
+            launch_cell.index('print("Temporary Gradio login password:"'),
+            launch_cell.index(".launch("),
+        )
         embedded_ui = next(
             "".join(cell["source"])
             for cell in notebook["cells"]

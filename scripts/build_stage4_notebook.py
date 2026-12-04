@@ -115,11 +115,14 @@ graph = agent_runtime.graph
 checkpoint_version = 9
 print(\"Shared agent runtime is ready; checkpoint version:\", checkpoint_version)
 print(\"Model tool allowlist:\", [tool.name for tool in tools])"""),
-    md("## Launch the Gradio UI in Colab\nRun this cell after the shared agent runtime is ready. It starts an authenticated public share link and keeps this cell running while the server is available. Open the fresh URL printed for this run; it may change after a restart. Stop the cell to close the server. Do not save this cell's output or share the temporary password. Reset and clock controls stay outside the model tool list."),
+    md("## Launch the Gradio UI in Colab\nRun this cell after the shared agent runtime is ready. It prints the login details first, then starts an authenticated public share link and keeps this cell running while the server is available. Open the fresh URL printed for this run; it may change after a restart. Stop the cell to close the server. Do not save this cell's output or share the temporary password. Reset and clock controls stay outside the model tool list."),
     code("""import secrets
 
 gradio_password = secrets.token_urlsafe(18)
 gradio_app = create_app(agent_runtime)
+print("Temporary Gradio login username: inventory-manager")
+print("Temporary Gradio login password:", gradio_password)
+print("Keep this output private and clear it before saving the notebook.")
 gradio_app.queue(default_concurrency_limit=1).launch(
     share=True,
     inline=False,
@@ -128,9 +131,7 @@ gradio_app.queue(default_concurrency_limit=1).launch(
     prevent_thread_lock=False,
     show_error=True,
 )
-print("Temporary Gradio login username: inventory-manager")
-print("Temporary Gradio login password:", gradio_password)
-print("Keep this output private and clear it before saving the notebook.")"""),
+"""),
     md("## Scenario reset — run before each scenario\nSet `SCENARIO_TO_RUN` to one of the five scenarios and run this reset cell immediately before its prompt. Record the new `scenario_thread_id`. Run only one notebook against this project at a time. A reset deletes only this demo's current-run orders/decisions, reseeds fixtures, resets the shared clock/budget, and changes `run_id`. Never reuse the previous thread ID after reset."""),
     code("""SCENARIO_TO_RUN = "disruption"  # disruption, anomaly, consolidation, budget, injection
 ALLOWED_SCENARIOS = {"disruption", "anomaly", "consolidation", "budget", "injection"}
