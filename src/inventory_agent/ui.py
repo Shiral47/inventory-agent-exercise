@@ -112,10 +112,14 @@ def create_app(runtime: AgentRuntime | None = None):
     def sync_url(event):
         return event.then(fn=None, inputs=[thread_id], outputs=None, js=url_sync_js)
 
-    def page_load(request: gr.Request):
+    def page_load(request):
         tid = thread_id_from_request(request)
         history = messages_for_chat(restore_messages(active_runtime, tid))
         return history, tid, _snapshot_text(active_runtime), "Conversation restored from checkpoint."
+
+    # Gradio injects the current request based on this annotation. Assign the
+    # class directly because postponed annotations cannot resolve local `gr`.
+    page_load.__annotations__["request"] = gr.Request
 
     def send_turn(prompt: str, tid: str):
         current_tid = tid or new_thread_id()

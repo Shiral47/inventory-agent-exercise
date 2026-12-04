@@ -42,6 +42,8 @@ class GradioUiHelpersTests(unittest.TestCase):
             if cell["cell_type"] == "code" and "def create_app(" in "".join(cell["source"])
         )
         self.assertNotIn('if __name__ == "__main__":', embedded_ui)
+        self.assertIn('def page_load(request):', embedded_ui)
+        self.assertIn('page_load.__annotations__["request"] = gr.Request', embedded_ui)
 
     def test_thread_id_from_url_survives_reload_and_empty_url_starts_thread(self):
         request = SimpleNamespace(query_params={"thread_id": "saved-thread-123"})
