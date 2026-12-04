@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from inventory_agent.inventory_agent import restore_messages, turn_config
@@ -26,6 +27,13 @@ class FakeClient:
 
 
 class GradioUiHelpersTests(unittest.TestCase):
+    def test_app_registers_events_with_pinned_gradio_api(self):
+        # Gradio 5.49.1 uses show_api; api_visibility is a newer-version keyword.
+        # Keep every state-changing/agent event private from Gradio's public API.
+        source = (Path(__file__).parents[2] / "src/inventory_agent/ui.py").read_text(encoding="utf-8")
+        self.assertNotIn("api_visibility=", source)
+        self.assertEqual(source.count("show_api=False"), 6)
+
     def test_thread_id_from_url_survives_reload_and_empty_url_starts_thread(self):
         request = SimpleNamespace(query_params={"thread_id": "saved-thread-123"})
         self.assertEqual(thread_id_from_request(request), "saved-thread-123")

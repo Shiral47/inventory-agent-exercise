@@ -185,34 +185,34 @@ def create_app(runtime: AgentRuntime | None = None):
         demo.load(
             page_load, inputs=None,
             outputs=[chatbot, thread_id, state, status],
-            api_visibility="private",
+            show_api=False,
         )
         waiting = lambda: "⏳ Agent is working and may be calling inventory tools…"
         send_event = send.click(waiting, outputs=status, queue=False).then(
             send_turn, inputs=[prompt, thread_id],
             outputs=[chatbot, prompt, thread_id, state, status],
-            concurrency_limit=1, api_visibility="private",
+            concurrency_limit=1, show_api=False,
         )
         sync_url(send_event)
         submit_event = prompt.submit(waiting, outputs=status, queue=False).then(
             send_turn, inputs=[prompt, thread_id],
             outputs=[chatbot, prompt, thread_id, state, status],
-            concurrency_limit=1, api_visibility="private",
+            concurrency_limit=1, show_api=False,
         )
         sync_url(submit_event)
         fresh_event = fresh.click(
             start_new_thread, outputs=[chatbot, thread_id, state, status],
-            concurrency_limit=1, api_visibility="private",
+            concurrency_limit=1, show_api=False,
         )
         sync_url(fresh_event)
         reset_event = reset.click(
             manager_reset, inputs=[scenario], outputs=[chatbot, thread_id, state, status],
-            concurrency_limit=1, api_visibility="private",
+            concurrency_limit=1, show_api=False,
         )
         sync_url(reset_event)
         move_clock.click(
             manager_advance, inputs=[days], outputs=[state, status],
-            concurrency_limit=1, api_visibility="private",
+            concurrency_limit=1, show_api=False,
         )
     return demo
 
