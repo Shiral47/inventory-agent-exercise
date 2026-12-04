@@ -1,7 +1,7 @@
 # Applied Stage 1 and Stage 2 migrations
 
 These files are the exact SQL submitted through Supabase `apply_migration` to the
-selected `inventory-agent-exercise` project (`aebcnwlqwzzmeudnpvol`). The versions
+selected `inventory-agent-exercise` project (`<your-project-ref>`). The versions
 below were read back from Supabase migration history after each application.
 
 | Returned version | Supabase migration name | Local SQL file |

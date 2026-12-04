@@ -35,12 +35,12 @@ A four-stage exercise in reliable, tool-using inventory planning. The agent inte
 1. **Database foundation:** Supabase migrations create inventory data, safe RPC entry points and a dedicated checkpoint schema. RPCs validate constraints and use transactions/row locks for stock, budget and order changes.
 2. **Deterministic tools:** Python tools calculate reorder quantities, risk, prioritization and budget checks reproducibly. Unit tests cover arithmetic; opt-in PostgreSQL integration tests require an isolated `TEST_DATABASE_URL` and refuse to run against the configured application database.
 3. **Tool notebook:** `notebooks/stage2_inventory_tools.ipynb` configures the deterministic Stage 2 service and exposes 13 typed tools.
-4. **Explicit agent and scenarios:** `notebooks/stage3_inventory_agent.ipynb` is the single self-contained Colab notebook generated from the matching Python sources. It uses `MessagesState`, `StateGraph`, `ToolNode`, `tools_condition`, and `PostgresSaver`; only the 13 validated Stage 2 tools are model-facing. Model access/tool calling is checked before scenarios. Reset, clock advancement, and receipt are separate notebook-only cells. Stage 4 prompts, acceptance checks, discussion questions, setup, and observed-run status are documented in [`docs/stage4-scenarios.md`](docs/stage4-scenarios.md). Outputs are transient and must not be saved or committed.
+4. **Agent notebooks:** `notebooks/stage3_inventory_agent.ipynb` preserves the original Stage 3 notebook. `notebooks/stage4_inventory_agent.ipynb` is the separate Stage 4 notebook generated from the matching Python sources; it uses the same `open_agent`, thread helpers, 13 validated model tools, graph, and `PostgresSaver` as the browser UI. Reset, clock advancement, and receipt remain operator controls. Stage 4 prompts, acceptance checks, discussion questions, setup, and observed-run status are documented in [`docs/stage4-scenarios.md`](docs/stage4-scenarios.md). Outputs are transient and must not be saved or committed.
 
 ## Stage 1: Supabase inventory database
 
 The migrations in `supabase/migrations/` were applied to the explicitly selected
-`inventory-agent-exercise` Supabase project (`aebcnwlqwzzmeudnpvol`). Each filename
+`inventory-agent-exercise` Supabase project (`<your-project-ref>`). Each filename
 starts with the version returned by Supabase; the mapping is recorded in
 `supabase/migrations/README.md`. The older, unapplied SQL drafts are archived under
 `supabase/drafts/legacy_unapplied/` and are not part of the active migration path.
@@ -91,8 +91,10 @@ supabase/migrations/          inventory and inventory_checkpoints schemas/RPCs
 src/inventory_agent/          deterministic calculations and safe tool helpers
 tests/unit/                   isolated deterministic tests
 tests/integration/            opt-in PostgreSQL RPC tests
-notebooks/stage3_inventory_agent.ipynb  Generated standalone Colab agent
-scripts/build_stage3_notebook.py  Regenerate the Stage 3 notebook from source
+notebooks/stage3_inventory_agent.ipynb  Original Stage 3 Colab agent
+notebooks/stage4_inventory_agent.ipynb  Separate extended Colab agent
+scripts/build_stage3_notebook.py  Regenerate the original Stage 3 notebook
+scripts/build_stage4_notebook.py  Regenerate the separate Stage 4 notebook
 src/inventory_agent/stage3.py  Explicit graph wiring and safe trace rendering
 docs/scenarios.md             scenario steps and evaluation rules
 prompt.md                     exercise requirements and ground rules
@@ -100,12 +102,18 @@ prompt.md                     exercise requirements and ground rules
 
 ## Run in Google Colab
 
-Open `notebooks/stage3_inventory_agent.ipynb` from this repository in Google Colab (GitHub URL or upload). Add the five values below in **Colab Secrets**, enable notebook access to them, then run setup cells in order. The database URI must use the Supabase **session pooler**, port `5432`, SSL, and a URL-encoded password. `SUPABASE_KEY` is a secret/service-role key: keep it only in Colab Secrets/environment variables. Never paste credentials into cells or outputs, commit them, or save scenario outputs in the notebook. Clear all outputs before committing.
+Open `notebooks/stage4_inventory_agent.ipynb` from this repository in Google Colab (GitHub URL or upload). Add the five values below in **Colab Secrets**, enable notebook access to them, then run setup cells in order. The database URI must use the Supabase **session pooler**, port `5432`, SSL, and a URL-encoded password. `SUPABASE_KEY` is a secret/service-role key: keep it only in Colab Secrets/environment variables. Never paste credentials into cells or outputs, commit them, or save scenario outputs in the notebook. Clear all outputs before committing.
 
 Required names: `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_DB_URI`. Environment variables with the same names are accepted as a fallback. Configure a model that supports tool calling; the notebook validates this before scenario runs and avoids unsupported sampling arguments.
 
+## Browser UI
+
+Install the browser UI and test dependencies with `python -m pip install -e ".[ui,test]"`, then set `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`, `SUPABASE_KEY`, and `SUPABASE_DB_URI` in the process environment. Start the local-only Gradio page with `python -m inventory_agent.ui` (or set `PYTHONPATH=src` when running from a checkout without an editable install). The UI reads the same Supabase snapshot and `inventory_checkpoints` thread state as the notebook. Its `thread_id` URL parameter keeps the selected conversation across reloads; use **Start new thread** for a separate conversation.
+
+The Manager controls reset a selected scenario or advance the shared clock. These are human-only controls and are not included in the 13 model tools. Keep one active UI/notebook session per project because the scenario, budget, and clock are shared. The UI does not collect credentials in browser fields and binds to `127.0.0.1` by default.
+
 ## Local development
 
-Install Stage 2 and Stage 3 dependencies with `pip install -e ".[agent,test]"` and run unit tests with `python -m pytest tests/unit`. For PostgreSQL integration tests, explicitly set `TEST_DATABASE_URL` to a disposable test database with the migrations applied and `RUN_POSTGRES_INTEGRATION=1`; these tests never fall back to `SUPABASE_DB_URI`. Regenerate the notebook from source with Python 3.12: `python scripts/build_stage3_notebook.py`.
+Install Stage 2, Stage 3, and Stage 4 dependencies with `pip install -e ".[ui,test]"` and run unit tests with `python -m pytest -q`. For PostgreSQL integration tests, explicitly set `TEST_DATABASE_URL` to a disposable test database with the migrations applied and `RUN_POSTGRES_INTEGRATION=1`; these tests never fall back to `SUPABASE_DB_URI`. Regenerate the separate Stage 4 notebook from source with Python 3.12: `python scripts/build_stage4_notebook.py`.
 
 Do not commit credentials, private connection strings, generated logs, or notebook outputs. The notebook is committed with empty outputs and `execution_count: null`.

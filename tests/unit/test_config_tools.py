@@ -1,9 +1,15 @@
 import unittest
 
-from inventory_agent.config import load_supabase_credentials
+from inventory_agent.config import load_secret, load_supabase_credentials
 
 
 class ConfigTests(unittest.TestCase):
+    def test_secret_loader_uses_environment_then_colab_secret(self):
+        self.assertEqual(load_secret("TOKEN", {"TOKEN": "environment"}, lambda _name: "colab"), "environment")
+        self.assertEqual(load_secret("TOKEN", {}, lambda _name: "colab"), "colab")
+        with self.assertRaisesRegex(RuntimeError, "TOKEN"):
+            load_secret("TOKEN", {}, lambda _name: None)
+
     def test_environment_precedes_colab_secrets(self):
         url, key = load_supabase_credentials(
             {"SUPABASE_URL": "env-url", "SUPABASE_KEY": "env-key"},
@@ -33,8 +39,10 @@ class ToolSchemaTests(unittest.TestCase):
         tools = create_model_tools(DummyService())
         self.assertEqual(len(tools), 13)
         names = {tool.name for tool in tools}
-        self.assertNotIn("reset_scenario", names)
-        self.assertNotIn("receive_due", names)
+        self.assertFalse(any(
+            token in name.casefold()
+            for name in names for token in ("reset", "clock", "receive", "sql")
+        ))
         forbidden = {"client_key", "sql", "budget_override", "quantity_cap_override", "idempotency_key"}
         for tool in tools:
             properties = tool.args_schema.model_json_schema().get("properties", {})

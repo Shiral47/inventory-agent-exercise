@@ -1,6 +1,6 @@
 # Stage 4: Inventory Agent Scenario Runbook
 
-The single project notebook is [`notebooks/stage3_inventory_agent.ipynb`](../notebooks/stage3_inventory_agent.ipynb). It contains the Stage 4 prompts, live acceptance observations, discussion questions, operator demonstrations, setup, and troubleshooting. Use one notebook session per Supabase project at a time because the demo has shared state, budget, and clock.
+The separate Stage 4 project notebook is [`notebooks/stage4_inventory_agent.ipynb`](../notebooks/stage4_inventory_agent.ipynb). It contains the Stage 4 prompts, live acceptance observations, discussion questions, operator demonstrations, setup, and troubleshooting. The original Stage 3 notebook remains available as [`notebooks/stage3_inventory_agent.ipynb`](../notebooks/stage3_inventory_agent.ipynb). Use one notebook session per Supabase project at a time because the demo has shared state, budget, and clock.
 
 ## Setup
 

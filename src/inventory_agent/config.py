@@ -18,6 +18,17 @@ def _colab_secret(name: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def load_secret(name: str, environ: dict[str, str] | None = None,
+                secret_getter: Callable[[str], str | None] | None = None) -> str:
+    """Load one credential from the process environment or Colab Secrets."""
+    env = os.environ if environ is None else environ
+    get_secret = _colab_secret if secret_getter is None else secret_getter
+    value = env.get(name) or get_secret(name)
+    if not value:
+        raise RuntimeError(f"Missing required configuration: {name}")
+    return value
+
+
 def load_supabase_credentials(
     environ: dict[str, str] | None = None,
     secret_getter: Callable[[str], str | None] | None = None,

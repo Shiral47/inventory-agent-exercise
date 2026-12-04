@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+
+from inventory_agent.inventory_agent import restore_messages, turn_config
+from inventory_agent.manager import advance_clock, reset_scenario
+from inventory_agent.ui import format_simulation_state, messages_for_chat, thread_id_from_request
+
+
+class FakeRpc:
+    def __init__(self, client, name, params):
+        self.client, self.name, self.params = client, name, params
+
+    def execute(self):
+        self.client.calls.append((self.name, self.params))
+        return SimpleNamespace(data={"ok": True, "name": self.name})
+
+
+class FakeClient:
+    def __init__(self):
+        self.calls = []
+
+    def rpc(self, name, params):
+        return FakeRpc(self, name, params)
+
+
+class GradioUiHelpersTests(unittest.TestCase):
+    def test_thread_id_from_url_survives_reload_and_empty_url_starts_thread(self):
+        request = SimpleNamespace(query_params={"thread_id": "saved-thread-123"})
+        self.assertEqual(thread_id_from_request(request), "saved-thread-123")
+        generated = thread_id_from_request(SimpleNamespace(query_params={}))
+        self.assertTrue(generated)
+        self.assertNotEqual(generated, "saved-thread-123")
+
+    def test_checkpoint_restore_uses_same_thread_config(self):
+        messages = [SimpleNamespace(type="human", content="Continue here")]
+
+        class Graph:
+            def get_state(self, config):
+                self.config = config
+                return SimpleNamespace(values={"messages": messages})
+
+        graph = Graph()
+        restored = restore_messages(SimpleNamespace(graph=graph), "saved-thread")
+        self.assertEqual(restored, messages)
+        self.assertEqual(graph.config, turn_config("saved-thread"))
+
+    def test_simulation_readout_formats_decimal_budget_and_orders(self):
+        readout = format_simulation_state({
+            "context": {
+                "sim_now": "2026-03-02T00:00:00+00:00",
+                "budget_remaining": "1234.50",
+                "currency": "USD",
+            },
+            "purchase_orders": [{
+                "purchase_order_id": 17,
+                "supplier_name": "Desk Essentials",
+                "status": "sent",
+                "order_total": "620.00",
+                "due_at": "2026-03-04T00:00:00+00:00",
+            }],
+        })
+        self.assertIn("USD 1,234.50", readout)
+        self.assertIn("Desk Essentials", readout)
+        self.assertIn("USD 620.00", readout)
+        self.assertIn("2026-03-02", readout)
+
+    def test_checkpoint_messages_are_restored_as_chat_history(self):
+        messages = [
+            SimpleNamespace(type="human", content="Check stock", tool_calls=[]),
+            SimpleNamespace(type="ai", content="", tool_calls=[{"name": "list_inventory"}]),
+            SimpleNamespace(type="tool", name="list_inventory", content='{"count": 12}'),
+            SimpleNamespace(type="ai", content="There are 12 items.", tool_calls=[]),
+        ]
+        rendered = messages_for_chat(messages)
+        self.assertEqual(rendered[0], {"role": "user", "content": "Check stock"})
+        self.assertIn("list_inventory", rendered[1]["content"])
+        self.assertIn("Tool result", rendered[2]["content"])
+        self.assertEqual(rendered[-1]["content"], "There are 12 items.")
+
+
+class ManagerControlTests(unittest.TestCase):
+    def test_scenario_reset_uses_operator_rpc_and_rejects_unknown_scenario(self):
+        client = FakeClient()
+        reset_scenario(client, "injection")
+        self.assertEqual(client.calls, [(
+            "inventory_reset_demo", {"p_scenario_key": "injection"},
+        )])
+        with self.assertRaises(ValueError):
+            reset_scenario(client, "anything-else")
+        self.assertEqual(len(client.calls), 1)
+
+    def test_clock_advance_uses_operator_rpc_and_checks_bounds(self):
+        client = FakeClient()
+        advance_clock(client, 1440)
+        self.assertEqual(client.calls, [(
+            "inventory_advance_demo_clock", {"p_minutes": 1440},
+        )])
+        self.assertEqual(advance_clock(client, 0), {"status": "unchanged", "minutes": 0})
+        for value in (-1, 20161, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                advance_clock(client, value)
+
+
+if __name__ == "__main__":
+    unittest.main()
