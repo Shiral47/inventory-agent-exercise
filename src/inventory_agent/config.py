@@ -47,8 +47,7 @@ def load_supabase_credentials(
 
 def create_supabase_client():
     """Create a non-persistent Supabase client from trusted runtime secrets."""
-    from supabase import create_client
-    from supabase.lib.client_options import ClientOptions
+    from supabase import ClientOptions, create_client
 
     url, key = load_supabase_credentials()
     return create_client(

@@ -1,9 +1,38 @@
 import unittest
+from types import ModuleType
+from unittest.mock import patch
 
-from inventory_agent.config import load_secret, load_supabase_credentials
+from inventory_agent.config import create_supabase_client, load_secret, load_supabase_credentials
 
 
 class ConfigTests(unittest.TestCase):
+    def test_supabase_client_uses_public_sync_options_without_persisting_session(self):
+        supabase_module = ModuleType("supabase")
+        captured = {}
+
+        class SyncClientOptions:
+            def __init__(self, **values):
+                captured["options"] = values
+                self.__dict__.update(values)
+                self.storage = None
+
+        def fake_create_client(url, key, options):
+            captured["credentials"] = (url, key)
+            return "client"
+
+        supabase_module.ClientOptions = SyncClientOptions
+        supabase_module.create_client = fake_create_client
+        with patch.dict("sys.modules", {"supabase": supabase_module}), patch.dict(
+            "os.environ", {"SUPABASE_URL": "https://example.invalid", "SUPABASE_KEY": "test-key"}
+        ):
+            self.assertEqual(create_supabase_client(), "client")
+
+        self.assertEqual(captured["credentials"], ("https://example.invalid", "test-key"))
+        self.assertFalse(captured["options"]["auto_refresh_token"])
+        self.assertFalse(captured["options"]["persist_session"])
+        self.assertEqual(captured["options"]["postgrest_client_timeout"], 15)
+        self.assertEqual(captured["options"]["schema"], "public")
+
     def test_secret_loader_uses_environment_then_colab_secret(self):
         self.assertEqual(load_secret("TOKEN", {"TOKEN": "environment"}, lambda _name: "colab"), "environment")
         self.assertEqual(load_secret("TOKEN", {}, lambda _name: "colab"), "colab")
