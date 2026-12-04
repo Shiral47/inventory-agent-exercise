@@ -34,6 +34,11 @@ def clean_source(filename: str) -> str:
             "from .manager import ALLOWED_SCENARIOS, advance_clock, reset_scenario, simulation_snapshot\n",
         ):
             source = source.replace(line, "")
+        # The notebook has a dedicated authenticated launch cell below. Running
+        # the inlined module must define the UI only, not start a second server.
+        main_guard = '\n\nif __name__ == "__main__":\n'
+        if main_guard in source:
+            source = source.split(main_guard, 1)[0] + "\n"
     if "from ." in source:
         raise RuntimeError(f"Unexpected repository-relative import in {filename}")
     return source.rstrip() + "\n"

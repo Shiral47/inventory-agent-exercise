@@ -33,6 +33,15 @@ class GradioUiHelpersTests(unittest.TestCase):
         source = (Path(__file__).parents[2] / "src/inventory_agent/ui.py").read_text(encoding="utf-8")
         self.assertNotIn("api_visibility=", source)
         self.assertEqual(source.count("show_api=False"), 6)
+        notebook_path = Path(__file__).parents[2] / "notebooks/stage4_inventory_agent.ipynb"
+        import json
+        notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
+        embedded_ui = next(
+            "".join(cell["source"])
+            for cell in notebook["cells"]
+            if cell["cell_type"] == "code" and "def create_app(" in "".join(cell["source"])
+        )
+        self.assertNotIn('if __name__ == "__main__":', embedded_ui)
 
     def test_thread_id_from_url_survives_reload_and_empty_url_starts_thread(self):
         request = SimpleNamespace(query_params={"thread_id": "saved-thread-123"})
