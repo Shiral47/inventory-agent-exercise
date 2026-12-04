@@ -36,6 +36,14 @@ class GradioUiHelpersTests(unittest.TestCase):
         notebook_path = Path(__file__).parents[2] / "notebooks/stage4_inventory_agent.ipynb"
         import json
         notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
+        launch_cell = next(
+            "".join(cell["source"])
+            for cell in notebook["cells"]
+            if cell["cell_type"] == "code" and "gradio_app.queue(" in "".join(cell["source"])
+        )
+        self.assertIn("inline=False", launch_cell)
+        self.assertIn("debug=True", launch_cell)
+        self.assertIn("prevent_thread_lock=False", launch_cell)
         embedded_ui = next(
             "".join(cell["source"])
             for cell in notebook["cells"]

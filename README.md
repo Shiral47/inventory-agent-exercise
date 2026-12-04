@@ -104,7 +104,7 @@ prompt.md                     exercise requirements and ground rules
 
 Open `notebooks/stage4_inventory_agent.ipynb` from this repository in Google Colab (GitHub URL or upload). Add the five values below in **Colab Secrets**, enable notebook access to them, then run setup cells in order. The database URI must use the Supabase **session pooler**, port `5432`, SSL, and a URL-encoded password. `SUPABASE_KEY` is a secret/service-role key: keep it only in Colab Secrets/environment variables. Never paste credentials into cells or outputs, commit them, or save scenario outputs in the notebook. Clear all outputs before committing.
 
-To see the browser UI inside Colab, run the **Launch the Gradio UI in Colab** cell after **Open the shared agent runtime**. It embeds the UI and creates a temporary login for its share link. Keep the password private and clear the output before saving the notebook. Stop the launch cell before closing the database connection.
+To open the browser UI from Colab, run the **Launch the Gradio UI in Colab** cell after **Open the shared agent runtime**. It prints an authenticated share URL and keeps the launch cell running while the server is available. Open the fresh URL for that run; it may change after restart. Keep the temporary password private and clear the output before saving the notebook. Stop the launch cell before closing the database connection.
 
 Required names: `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_DB_URI`. Environment variables with the same names are accepted as a fallback. Configure a model that supports tool calling; the notebook validates this before scenario runs and avoids unsupported sampling arguments.
 
