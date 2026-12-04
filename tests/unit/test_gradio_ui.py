@@ -36,6 +36,13 @@ class GradioUiHelpersTests(unittest.TestCase):
         notebook_path = Path(__file__).parents[2] / "notebooks/stage4_inventory_agent.ipynb"
         import json
         notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
+        install_cell = next(
+            "".join(cell["source"])
+            for cell in notebook["cells"]
+            if cell["cell_type"] == "code" and "%pip install" in "".join(cell["source"])
+        )
+        self.assertTrue(install_cell.startswith("%pip install "))
+        self.assertNotIn("install -q", install_cell)
         launch_cell = next(
             "".join(cell["source"])
             for cell in notebook["cells"]
