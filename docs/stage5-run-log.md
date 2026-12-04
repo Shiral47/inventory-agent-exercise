@@ -31,10 +31,10 @@ did not reset a scenario or advance the simulated clock.
 ## Local verification
 
 `python -m pytest -q`, run with the repository's bundled Python because
-the Windows Store `python` alias is unavailable here: **45 passed, 7 skipped, 6
+the Windows Store `python` alias is unavailable here: **46 passed, 7 skipped, 6
 subtests passed**. The skipped tests are opt-in PostgreSQL integration checks; no
 disposable `TEST_DATABASE_URL` is configured. The extended notebook was regenerated
-with `scripts/build_stage4_notebook.py` and checked as JSON: **41 cells**, 23 Python
+with `scripts/build_stage4_notebook.py` and checked as JSON: **41 cells**, 24 Python
 cells parsed, all code outputs cleared, all execution counts null, and no credential
 patterns found. The migration is applied, but a live Colab/model-provider agent run
 was not observed because the Colab runtime remained at `Connecting` and no model
@@ -45,4 +45,4 @@ The prompt's example of 520 West units for $2,937 is not present in this reposit
 pre-change tests or fixture state. The existing no-open-order test starts with 160
 paper reams and a $1,000 budget; its unchanged output remains 178 West reams for
 $996.80. That repository baseline is retained and tested rather than changing the
-planning policy to force the prompt's different example.
+planning policy to force the prompt's different example.\n
