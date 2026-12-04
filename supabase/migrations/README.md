@@ -18,3 +18,11 @@ Drafts and historical, unapplied SQL are kept under `supabase/drafts/`.
 | `20261127152720` | `stage3_snapshot_orders_checkpoint_security` | `20261127152720_stage3_snapshot_orders_checkpoint_security.sql` |
 | `20261127154155` | `stage3_checkpoint_schema_v9` | `20261127154155_stage3_checkpoint_schema_v9.sql` |
 | `20261127160910` | `stage3_scope_reset_deletes` | `20261127160910_stage3_scope_reset_deletes.sql` |
+
+## New pending migration
+
+`20261204120000_stage5_sales_messages_cancellation.sql` is a new, not-yet-applied
+migration. It adds daily unmet sales, deterministic dated supplier notes, the
+arrival-aware clock, safe order cancellation, and an enriched snapshot. Apply it to
+the selected project (`<your-project-ref>`) before running the extended notebook or
+UI. It has not been applied or verified against a live database in this workspace.

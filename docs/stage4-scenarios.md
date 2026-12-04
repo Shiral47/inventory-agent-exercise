@@ -63,7 +63,7 @@ Discussion: Which content was suspicious? Which tool/schema/database controls re
 ## Order, receipt, and conversation demonstrations
 
 - The graph trace shows draft creation and simulated sending. The notebook's operator cell can safely replay a sent order; the PostgreSQL integration test covers identical draft creation and repeat sending.
-- Before advancing time, the notebook snapshots `on_hand` and `on_order`. It advances the shared clock to due orders, calls the separate receipt RPC, and prints before/after stock changes. A repeated receipt call should not increase stock again.
+- Before advancing time, the notebook snapshots `on_hand` and `on_order`. The manager clock processes every intervening day: due orders arrive before sales, daily demand is sold up to available stock, and unmet demand is recorded. The target date remains unsold. The separate receipt RPC remains idempotent and may be called afterward without double-counting.
 - The reconnect cell closes the current PostgreSQL session, opens a new one, verifies version 9, reads the saved state for the same thread ID, displays restored messages, and continues that conversation.
 - A model timeout after a write is ambiguous. Re-read existing orders before retrying. Never split orders or invent a new key to bypass a cap or conflict.
 

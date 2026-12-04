@@ -114,7 +114,7 @@ class ManagerControlTests(unittest.TestCase):
         client = FakeClient()
         advance_clock(client, 1440)
         self.assertEqual(client.calls, [(
-            "inventory_advance_demo_clock", {"p_minutes": 1440},
+            "inventory_advance_demo_clock", {"p_minutes": 1440, "p_seed": 20260301},
         )])
         self.assertEqual(advance_clock(client, 0), {"status": "unchanged", "minutes": 0})
         for value in (-1, 20161, True, 1.5):

@@ -136,7 +136,10 @@ def estimate_demand(
         if not row.get("annotation"):
             raise ValueError("only annotated sales may be excluded")
 
-    observed = sum(int(row.get("quantity", 0)) for key, row in by_sale_id.items() if key not in excluded)
+    observed = sum(
+        int(row.get("quantity", 0)) + int(row.get("unmet_quantity", 0))
+        for key, row in by_sale_id.items() if key not in excluded
+    )
     avg = Decimal(observed) / Decimal(window_days)
     return DemandEstimate(
         sku=sku,
@@ -193,6 +196,48 @@ def project_stockout(
             return day
         stock -= demand
     return None
+
+
+def project_coverage(
+    on_hand: int,
+    daily_demand: Decimal | int | str | float,
+    as_of: date | datetime | str,
+    sent_orders: Sequence[Mapping[str, object]],
+    sku: str,
+    through: date | datetime | str,
+) -> dict[str, object]:
+    """Project available stock by day; future receipts count only on due date."""
+    demand = decimal_value(daily_demand)
+    start, end = _as_date(as_of), _as_date(through)
+    if on_hand < 0 or demand < ZERO or end < start or (end - start).days > 366:
+        raise ValueError("invalid coverage projection inputs")
+    receipts: dict[date, int] = {}
+    for order in sent_orders:
+        due_at = order.get("due_at")
+        if not due_at:
+            continue
+        due_date = max(_as_date(str(due_at)), start)
+        for line in order.get("lines", []):  # type: ignore[union-attr]
+            if str(line.get("sku")) == sku:  # type: ignore[union-attr]
+                receipts[due_date] = receipts.get(due_date, 0) + int(line.get("quantity", 0))  # type: ignore[union-attr]
+    stock = Decimal(on_hand)
+    unmet = ZERO
+    first_unmet: date | None = None
+    day = start
+    while day <= end:
+        stock += Decimal(receipts.get(day, 0))
+        sold = min(stock, demand)
+        missed = demand - sold
+        if missed > ZERO:
+            first_unmet = first_unmet or day
+            unmet += missed
+        stock -= sold
+        day += timedelta(days=1)
+    return {
+        "ending_on_hand": stock,
+        "unmet_demand": unmet,
+        "first_unmet_date": first_unmet,
+    }
 
 
 def unit_price_for_quantity(

@@ -19,6 +19,7 @@ from .planning import (
     estimate_demand as calculate_demand,
     money,
     money_text,
+    project_coverage,
     project_stockout,
     reorder_point as calculate_reorder_point,
     rounded_eoq,
@@ -240,12 +241,20 @@ class InventoryService:
             offers = [o for o in offers if str(o["supplier_name"]).casefold() == supplier_name.casefold()]
             if not offers:
                 raise ValueError(f"{supplier_name!r} does not offer active SKU {sku!r}")
+        today = _as_date(snapshot["context"]["sim_now"])
+        due_today = sum(
+            int(line.get("quantity", 0))
+            for order in snapshot.get("sent_orders", [])
+            if order.get("due_at") and _as_date(str(order["due_at"])) <= today
+            for line in order.get("lines", []) if str(line.get("sku")) == sku
+        )
+        available_now = int(inventory["on_hand"]) + due_today
         return {
             "sku": sku,
             "daily_demand": format(demand, "f"),
             "on_hand": inventory["on_hand"],
-            "on_order": inventory["on_order"],
-            "inventory_position": inventory["inventory_position"],
+            "on_order": due_today,
+            "inventory_position": available_now,
             "suppliers": [
                 {
                     "supplier_name": offer["supplier_name"],
@@ -253,6 +262,9 @@ class InventoryService:
                     "reorder_point": format(calculate_reorder_point(
                         demand, int(offer["effective_lead_time_days"]), int(inventory["safety_stock"])
                     ), "f"),
+                    "below_reorder_point": Decimal(available_now) < calculate_reorder_point(
+                        demand, int(offer["effective_lead_time_days"]), int(inventory["safety_stock"])
+                    ),
                 }
                 for offer in offers
             ],
@@ -380,7 +392,9 @@ class InventoryService:
         today = _as_date(context["sim_now"])
         deadline = _as_date(context["deadline"])
         days_left = max(1, (deadline - today).days + 1)
+        sent_orders = snapshot.get("sent_orders", [])
         needs: list[dict[str, Any]] = []
+        coverage_warnings: list[str] = []
         for sku in skus:
             inventory = inventory_by_sku[sku]
             estimate = self._demand(snapshot, sku, exclusions.get(sku, []))
@@ -388,14 +402,31 @@ class InventoryService:
                 continue
             stockout = project_stockout(
                 int(inventory["on_hand"]), estimate.average_daily_demand,
-                context["sim_now"], snapshot.get("sent_orders", []), sku,
+                context["sim_now"], sent_orders, sku,
             )
             if stockout is None or stockout > deadline:
                 continue
             target = estimate.average_daily_demand * Decimal(days_left) + Decimal(int(inventory["safety_stock"]))
-            needed = max(0, int((target - Decimal(int(inventory["inventory_position"]))).to_integral_value(
+            orders_due_by_deadline = sum(
+                int(line.get("quantity", 0))
+                for order in sent_orders
+                if order.get("due_at") and _as_date(str(order["due_at"])) <= deadline
+                for line in order.get("lines", []) if str(line.get("sku")) == sku
+            )
+            available_by_deadline = Decimal(int(inventory["on_hand"]) + orders_due_by_deadline)
+            needed = max(0, int((target - available_by_deadline).to_integral_value(
                 rounding=ROUND_CEILING
             )))
+            coverage = project_coverage(
+                int(inventory["on_hand"]), estimate.average_daily_demand,
+                context["sim_now"], sent_orders, sku, deadline,
+            )
+            if coverage["unmet_demand"] > ZERO:
+                gap = coverage["first_unmet_date"].isoformat()
+                coverage_warnings.append(
+                    f"{sku}: existing receipts leave {coverage['unmet_demand']:,} units of unmet demand "
+                    f"through the deadline, beginning {gap}."
+                )
             if not needed:
                 continue
             cap_remaining = max(0, int(inventory["cumulative_cap"]) - int(inventory["cap_committed"]))
@@ -544,6 +575,26 @@ class InventoryService:
                 "total": money_text(cost["total"]),
                 "currency": context["currency"],
             })
+        planned_receipts = list(sent_orders)
+        for line in selected_lines:
+            planned_receipts.append({
+                "due_at": line["due_date"],
+                "lines": [{"sku": line["sku"], "quantity": line["quantity"]}],
+            })
+        for sku in skus:
+            inventory = inventory_by_sku[sku]
+            estimate = self._demand(snapshot, sku, exclusions.get(sku, []))
+            if estimate.average_daily_demand == ZERO:
+                continue
+            projected = project_coverage(
+                int(inventory["on_hand"]), estimate.average_daily_demand,
+                context["sim_now"], planned_receipts, sku, deadline,
+            )
+            if projected["unmet_demand"] > ZERO:
+                coverage_warnings.append(
+                    f"{sku}: the planned quantity and arrivals do not cover all demand through the deadline; "
+                    f"projected unmet demand is {projected['unmet_demand']:,} units."
+                )
         unavoidable = [
             {"sku": item["sku"], "stockout_date": item["stockout_date"],
              "reason": item.get("reason", "")}
@@ -560,6 +611,7 @@ class InventoryService:
             "budget_remaining_after_plan": money_text(remaining),
             "orders": output_orders,
             "budget_adjustments": budget_adjustments,
+            "coverage_warnings": coverage_warnings,
             "inevitable_delivery_gaps_or_unplanned_stockouts": unavoidable,
             "heuristic": "Earliest projected stockout first; choose supplier using the scenario lead-time override, delivery-gap risk and delivered cost; group by supplier; reduce least-urgent lines by whole packs. This is not a global optimum.",
         }
@@ -602,6 +654,15 @@ class InventoryService:
         })
         if not isinstance(data, dict):
             raise RuntimeError("send RPC returned an unexpected response")
+        return dict(data)
+
+    def cancel_purchase_order(self, purchase_order_id: int) -> dict[str, Any]:
+        """Cancel one current-run draft or sent order through its narrow RPC."""
+        if isinstance(purchase_order_id, bool) or not isinstance(purchase_order_id, int) or purchase_order_id <= 0:
+            raise ValueError("purchase_order_id must be a positive integer")
+        data = self._rpc("inventory_cancel_order", {"p_purchase_order_id": purchase_order_id})
+        if not isinstance(data, dict):
+            raise RuntimeError("cancel RPC returned an unexpected response")
         return dict(data)
 
     def log_decision(self, decision: Mapping[str, Any]) -> int:

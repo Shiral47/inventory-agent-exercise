@@ -3,7 +3,7 @@
 ## Stage 2: deterministic Python tools
 
 `src/inventory_agent/` contains `InventoryService`, credential loading and an explicit
-13-tool LangChain `StructuredTool` allowlist. Python reads through the fixed,
+14-tool LangChain `StructuredTool` allowlist. Python reads through the fixed,
 scenario-scoped `public.inventory_snapshot()` RPC; it does not expose the private
 `inventory` schema. Writes use the existing validated order and decision RPCs. The new
 snapshot migration is recorded with its returned version in the migration table. No
@@ -28,14 +28,14 @@ removes all its ordinary sales too while retaining the 90-day denominator. The p
 is an urgency-first heuristic, not a global optimizer; lead overrides affect analysis
 only and do not alter supplier master data.
 
-A four-stage exercise in reliable, tool-using inventory planning. The agent interprets requests and coordinates tools; deterministic Python owns arithmetic and heuristics, while PostgreSQL owns durable state and enforces constraints under locks. LangGraph checkpoints conversation state through `PostgresSaver` in the separate `inventory_checkpoints` schema.
+A multi-stage exercise in reliable, tool-using inventory planning. The agent interprets requests and coordinates tools; deterministic Python owns arithmetic and heuristics, while PostgreSQL owns durable state and enforces constraints under locks. LangGraph checkpoints conversation state through `PostgresSaver` in the separate `inventory_checkpoints` schema.
 
 ## Architecture
 
 1. **Database foundation:** Supabase migrations create inventory data, safe RPC entry points and a dedicated checkpoint schema. RPCs validate constraints and use transactions/row locks for stock, budget and order changes.
 2. **Deterministic tools:** Python tools calculate reorder quantities, risk, prioritization and budget checks reproducibly. Unit tests cover arithmetic; opt-in PostgreSQL integration tests require an isolated `TEST_DATABASE_URL` and refuse to run against the configured application database.
 3. **Tool notebook:** `notebooks/stage2_inventory_tools.ipynb` configures the deterministic Stage 2 service and exposes 13 typed tools.
-4. **Agent notebooks:** `notebooks/stage3_inventory_agent.ipynb` preserves the original Stage 3 notebook. `notebooks/stage4_inventory_agent.ipynb` is the separate Stage 4 notebook generated from the matching Python sources; it uses the same `open_agent`, thread helpers, 13 validated model tools, graph, and `PostgresSaver` as the browser UI. Reset, clock advancement, and receipt remain operator controls. Stage 4 prompts, acceptance checks, discussion questions, setup, and observed-run status are documented in [`docs/stage4-scenarios.md`](docs/stage4-scenarios.md). Outputs are transient and must not be saved or committed.
+4. **Agent notebooks:** `notebooks/stage3_inventory_agent.ipynb` preserves the original Stage 3 notebook. `notebooks/stage4_inventory_agent.ipynb` is the separate extended notebook generated from the matching Python sources; it uses the same `open_agent`, thread helpers, 14 validated model tools, graph, and `PostgresSaver` as the browser UI. Reset, clock advancement, and receipt remain operator controls. Stage 5 adds daily sales and seeded supplier notes as the clock advances, arrival-aware planning, and model-facing cancellation for eligible orders. See [`docs/stage4-scenarios.md`](docs/stage4-scenarios.md) and [`docs/stage5-run-log.md`](docs/stage5-run-log.md). Outputs are transient and must not be saved or committed.
 
 ## Stage 1: Supabase inventory database
 
@@ -112,10 +112,14 @@ Required names: `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`, `SUPABASE_KEY`
 
 Install the browser UI and test dependencies with `python -m pip install -e ".[ui,test]"`, then set `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`, `SUPABASE_KEY`, and `SUPABASE_DB_URI` in the process environment. Start the local-only Gradio page with `python -m inventory_agent.ui` (or set `PYTHONPATH=src` when running from a checkout without an editable install). The UI reads the same Supabase snapshot and `inventory_checkpoints` thread state as the notebook. Its `thread_id` URL parameter keeps the selected conversation across reloads; use **Start new thread** for a separate conversation.
 
-The Manager controls reset a selected scenario or advance the shared clock. These are human-only controls and are not included in the 13 model tools. Keep one active UI/notebook session per project because the scenario, budget, and clock are shared. The UI does not collect credentials in browser fields and binds to `127.0.0.1` by default.
+The Manager controls reset a selected scenario or advance the shared clock. These are human-only controls and are not included in the 14 model tools. Keep one active UI/notebook session per project because the scenario, budget, and clock are shared. The UI does not collect credentials in browser fields and binds to `127.0.0.1` by default.
+
+The deterministic supplier-message seed defaults to `20260301` in
+`src/inventory_agent/manager.py`. Pass `seed=<integer>` to the manager-only
+`advance_clock` helper to replay a comparison with another signed 32-bit seed.
 
 ## Local development
 
-Install Stage 2, Stage 3, and Stage 4 dependencies with `pip install -e ".[ui,test]"` and run unit tests with `python -m pytest -q`. For PostgreSQL integration tests, explicitly set `TEST_DATABASE_URL` to a disposable test database with the migrations applied and `RUN_POSTGRES_INTEGRATION=1`; these tests never fall back to `SUPABASE_DB_URI`. Regenerate the separate Stage 4 notebook from source with Python 3.12: `python scripts/build_stage4_notebook.py`.
+Install Stage 2–5 dependencies with `pip install -e ".[ui,test]"` and run unit tests with `python -m pytest -q`. For PostgreSQL integration tests, explicitly set `TEST_DATABASE_URL` to a disposable test database with the migrations applied and `RUN_POSTGRES_INTEGRATION=1`; these tests never fall back to `SUPABASE_DB_URI`. Regenerate the separate extended notebook from source with Python 3.12: `python scripts/build_stage4_notebook.py`.
 
 Do not commit credentials, private connection strings, generated logs, or notebook outputs. The notebook is committed with empty outputs and `execution_count: null`.

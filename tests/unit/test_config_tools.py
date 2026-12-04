@@ -66,7 +66,7 @@ class ToolSchemaTests(unittest.TestCase):
             pass
 
         tools = create_model_tools(DummyService())
-        self.assertEqual(len(tools), 13)
+        self.assertEqual(len(tools), 14)
         names = {tool.name for tool in tools}
         self.assertFalse(any(
             token in name.casefold()
@@ -76,6 +76,8 @@ class ToolSchemaTests(unittest.TestCase):
         for tool in tools:
             properties = tool.args_schema.model_json_schema().get("properties", {})
             self.assertTrue(forbidden.isdisjoint(properties), tool.name)
+        cancel = next(t for t in tools if t.name == "cancel_purchase_order")
+        self.assertEqual(set(cancel.args_schema.model_json_schema()["properties"]), {"purchase_order_id"})
         schema = next(t.args_schema for t in tools if t.name == "create_purchase_order")
         with self.assertRaises(Exception):
             schema.model_validate({"supplier_name": "Desk Essentials", "lines": [{"sku": "PEN", "quantity": 1.5}]})

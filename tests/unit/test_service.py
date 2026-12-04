@@ -81,6 +81,8 @@ class FakeClient:
             data = {"purchase_order_id": 25, "status": "draft", "order_total": "500.00"}
         elif name == "inventory_send_draft":
             data = {"purchase_order_id": params["p_purchase_order_id"], "status": "sent", "due_at": "2026-03-04T00:00:00+00:00"}
+        elif name == "inventory_cancel_order":
+            data = {"purchase_order_id": params["p_purchase_order_id"], "status": "cancelled"}
         elif name == "inventory_record_agent_decision":
             data = 8
         else:
@@ -202,8 +204,54 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(order["supplier_name"], "West")
         self.assertEqual(order["lines"][0]["quantity"], 178)
         self.assertFalse(order["lines"][0]["delivery_gap"])
+        self.assertEqual(plan["planned_total"], "996.80")
+        self.assertEqual(plan["existing_orders"], [])
         self.assertLessEqual(Decimal(plan["planned_total"]), Decimal("1000.00"))
         self.assertTrue(plan["budget_adjustments"])
+
+    def test_reorder_point_ignores_order_until_its_arrival_date(self):
+        snapshot = build_snapshot()
+        snapshot["inventory"][0].update({"on_hand": 80, "on_order": 200, "inventory_position": 280})
+        snapshot["sent_orders"] = [{
+            "due_at": "2026-03-12T00:00:00+00:00",
+            "lines": [{"sku": "PAPER-A4", "quantity": 200}],
+        }]
+        result = InventoryService(FakeClient(snapshot)).reorder_point("PAPER-A4", "West")
+        self.assertEqual(result["inventory_position"], 80)
+        self.assertEqual(result["on_order"], 0)
+        self.assertTrue(result["suppliers"][0]["below_reorder_point"])
+
+    def test_plan_warns_when_open_order_arrives_too_late_or_quantity_is_short(self):
+        for due_at in ("2026-03-12T00:00:00+00:00", "2026-03-20T00:00:00+00:00"):
+            with self.subTest(due_at=due_at):
+                snapshot = build_snapshot(budget_remaining="300.00")
+                snapshot["inventory"][0]["on_hand"] = 160
+                snapshot["sent_orders"] = [{
+                    "purchase_order_id": 72, "status": "sent", "due_at": due_at,
+                    "lines": [{"sku": "PAPER-A4", "quantity": 200}],
+                }]
+                plan = InventoryService(FakeClient(snapshot)).plan_orders(only_skus=["PAPER-A4"])
+                self.assertTrue(plan["coverage_warnings"])
+                self.assertTrue(any("do not cover all demand" in warning for warning in plan["coverage_warnings"]))
+                self.assertLessEqual(Decimal(plan["planned_total"]), Decimal("300.00"))
+
+    def test_cancel_order_after_reported_delay_uses_narrow_rpc(self):
+        snapshot = build_snapshot()
+        snapshot["sent_orders"] = [{
+            "purchase_order_id": 25, "supplier_name": "North", "status": "sent",
+            "due_at": "2026-03-22T00:00:00+00:00",
+            "lines": [{"sku": "PAPER-A4", "quantity": 200}],
+        }]
+        snapshot["supplier_messages"] = [{
+            "supplier_name": "North", "message": "Delivery delayed; lead time 21 days.",
+            "lead_time_days_override": 21, "source_label": "untrusted supplier note",
+        }]
+        client = FakeClient(snapshot)
+        result = InventoryService(client).cancel_purchase_order(25)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(client.calls[-1], ("inventory_cancel_order", {"p_purchase_order_id": 25}))
+        self.assertNotIn("sql", client.calls[-1][1])
+        self.assertNotIn("budget", client.calls[-1][1])
 
     def test_plan_rejects_sku_outside_current_scenario(self):
         self.client.snapshot["context"]["allowed_skus"] = ["PAPER-A4"]
